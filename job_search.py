@@ -1,373 +1,213 @@
 
-import requests
+
 import re
-import time
 
 
 # =====================================
-# CONFIGURATION
+# SKILL NORMALIZATION
 # =====================================
 
-API_URL = "https://mcp.youth4work.com/api/v1/public/tools/search_jobs"
+def normalize_skill(skill):
+    """Convert skill names into a standard format."""
 
-SEARCH_KEYWORDS = [
-    "Python",
-    "Machine Learning",
-    "Software Developer",
-    "Cloud Computing",
-    "Generative AI"
-]
+    skill = str(skill).lower().strip()
 
-JOB_TYPES = [
-    "internship",
-    "full-time",
-    "work-from-home"
-]
-
-
-# =====================================
-# SEARCH JOBS
-# =====================================
-
-def search_jobs(query, job_type, page=1):
-    """Search job opportunities using Youth4work API."""
-
-    payload = {
-        "query": query,
-        "type": job_type,
-        "page": page
+    aliases = {
+        "machine learning": "ml",
+        "artificial intelligence": "ai",
+        "generative ai": "genai",
+        "google cloud platform": "gcp",
+        "object oriented programming": "oop",
+        "rest api": "rest",
+        "rest apis": "rest",
+        "scikit-learn": "sklearn",
+        "c++": "cpp"
     }
 
-    try:
-        response = requests.post(
-            API_URL,
-            json=payload,
-            timeout=30
-        )
-
-        response.raise_for_status()
-
-        data = response.json()
-
-        return data.get("results", [])
-
-    except requests.exceptions.Timeout:
-        print(f"Timeout while searching: {query}")
-        return []
-
-    except requests.exceptions.RequestException as error:
-        print(f"API error: {error}")
-        return []
-
-    except ValueError:
-        print("Invalid JSON response.")
-        return []
+    return aliases.get(skill, skill)
 
 
 # =====================================
-# REMOVE DUPLICATES
+# EXTRACT JOB SKILLS
 # =====================================
 
-def remove_duplicates(jobs):
-    """Remove duplicate job listings."""
+def extract_job_skills(job):
+    """Extract required skills from a job listing."""
 
-    unique_jobs = []
-    seen = set()
+    raw_skills = job.get("skills", "")
+
+    if isinstance(raw_skills, list):
+        skills = raw_skills
+    else:
+        skills = re.split(r"[,;|]", str(raw_skills))
+
+    return {
+        normalize_skill(skill)
+        for skill in skills
+        if str(skill).strip()
+    }
+
+
+# =====================================
+# MATCH RESUME WITH ONE JOB
+# =====================================
+
+def match_job(resume_skills, job):
+    """Calculate the skill match percentage."""
+
+    resume_skill_set = {
+        normalize_skill(skill)
+        for skill in resume_skills
+        if str(skill).strip()
+    }
+
+    job_skill_set = extract_job_skills(job)
+
+    if not job_skill_set:
+        return {
+            "match_percentage": 0,
+            "matched_skills": [],
+            "missing_skills": []
+        }
+
+    matched = resume_skill_set.intersection(job_skill_set)
+
+    missing = job_skill_set.difference(resume_skill_set)
+
+    percentage = round(
+        (len(matched) / len(job_skill_set)) * 100,
+        2
+    )
+
+    return {
+        "match_percentage": percentage,
+        "matched_skills": sorted(matched),
+        "missing_skills": sorted(missing)
+    }
+
+
+# =====================================
+# RANK MULTIPLE JOBS
+# =====================================
+
+def rank_jobs(resume_skills, jobs):
+    """Rank jobs based on their skill match."""
+
+    results = []
 
     for job in jobs:
 
-        identifier = job.get("id") or job.get("url")
+        match_data = match_job(resume_skills, job)
 
-        if not identifier:
-            continue
+        results.append({
+            "job": job,
+            **match_data
+        })
 
-        if identifier not in seen:
-            seen.add(identifier)
-            unique_jobs.append(job)
-
-    return unique_jobs
-
-
-# =====================================
-# EXPERIENCE FILTER
-# =====================================
-
-def is_entry_level(job):
-    """Identify internship and fresher opportunities."""
-
-    title = str(job.get("title", "")).lower().strip()
-
-    job_type = str(job.get("type", "")).lower().strip()
-
-    experience = str(
-        job.get("experienceYears", "")
-    ).lower().strip()
-
-    # Exclude senior and experienced positions
-    excluded_patterns = [
-        r"\bsenior\b",
-        r"\bsse\b",
-        r"\blead\b",
-        r"\bmanager\b",
-        r"\bdirector\b",
-        r"\bprincipal\b",
-        r"\barchitect\b",
-        r"\bstaff engineer\b",
-        r"\bexperienced\b",
-        r"\b(?:ii|iii|iv)\b"
-    ]
-
-    if any(
-        re.search(pattern, title)
-        for pattern in excluded_patterns
-    ):
-        return False
-
-    # Accept internships
-    if "intern" in job_type or "intern" in title:
-        return True
-
-    # Check stated experience
-    numbers = re.findall(
-        r"\d+(?:\.\d+)?",
-        experience
+    results.sort(
+        key=lambda item: item["match_percentage"],
+        reverse=True
     )
 
-    if numbers:
-
-        maximum_experience = max(
-            float(number)
-            for number in numbers
-        )
-
-        if maximum_experience > 1:
-            return False
-
-    # Identify fresher-friendly job titles
-    entry_level_terms = [
-        "fresher",
-        "fresh graduate",
-        "graduate trainee",
-        "graduate engineer",
-        "junior",
-        "trainee",
-        "entry level",
-        "entry-level",
-        "associate software engineer"
-    ]
-
-    if any(
-        term in title
-        for term in entry_level_terms
-    ):
-        return True
-
-    # Unknown experience: do not assume the job is fresher-friendly
-    if not experience or experience in [
-        "not specified",
-        "not available",
-        "none"
-    ]:
-        return False
-
-    return True
+    return results
 
 
 # =====================================
-# TECHNICAL RELEVANCE FILTER
+# DISPLAY MATCH RESULTS
 # =====================================
 
-def is_relevant_job(job):
-    """Keep jobs related to our target technical domains."""
+def display_match_results(results):
 
-    text = (
-        str(job.get("title", "")) + " " +
-        str(job.get("skills", ""))
-    ).lower()
-
-    relevant_keywords = [
-        "python",
-        "software",
-        "developer",
-        "programming",
-        "machine learning",
-        "artificial intelligence",
-        "generative ai",
-        "data science",
-        "cloud",
-        "java",
-        "sql",
-        "backend",
-        "frontend",
-        "full stack",
-        "devops",
-        "deep learning",
-        "automation",
-        "nlp"
-    ]
-
-    return any(
-        keyword in text
-        for keyword in relevant_keywords
-    )
-
-
-# =====================================
-# FILTER JOBS
-# =====================================
-
-def filter_jobs(jobs):
-    """Apply experience and technical relevance filters."""
-
-    filtered_jobs = []
-
-    for job in jobs:
-
-        # Require a valid application URL
-        if not job.get("url"):
-            continue
-
-        if not is_entry_level(job):
-            continue
-
-        if not is_relevant_job(job):
-            continue
-
-        filtered_jobs.append(job)
-
-    return filtered_jobs
-
-
-# =====================================
-# SEARCH ALL CATEGORIES
-# =====================================
-
-def search_all_jobs():
-    """Search all configured keywords and job types."""
-
-    all_jobs = []
-
-    total_searches = (
-        len(SEARCH_KEYWORDS) * len(JOB_TYPES)
-    )
-
-    completed = 0
-
-    print("\nAI JOB MATCH AGENT")
-    print("=" * 50)
-    print("Starting India-wide job search...")
-
-    for keyword in SEARCH_KEYWORDS:
-
-        for job_type in JOB_TYPES:
-
-            completed += 1
-
-            print(
-                f"\n[{completed}/{total_searches}] "
-                f"{keyword} | {job_type}"
-            )
-
-            jobs = search_jobs(
-                query=keyword,
-                job_type=job_type
-            )
-
-            all_jobs.extend(jobs)
-
-            time.sleep(1)
-
-    print("\nSearch completed.")
-
-    unique_jobs = remove_duplicates(all_jobs)
-
-    filtered_jobs = filter_jobs(unique_jobs)
-
-    print("\nSEARCH SUMMARY")
-    print("-" * 40)
-    print("Raw jobs:", len(all_jobs))
-    print("Unique jobs:", len(unique_jobs))
-    print("Relevant fresher jobs:", len(filtered_jobs))
-
-    return filtered_jobs
-
-
-# =====================================
-# DISPLAY RESULTS
-# =====================================
-
-def display_jobs(jobs):
-    """Display matching job opportunities."""
-
-    if not jobs:
-        print("\nNo suitable entry-level jobs found.")
+    if not results:
+        print("No job listings available.")
         return
 
-    print("\nMATCHING JOB OPPORTUNITIES")
+    print("\nJOB MATCHING RESULTS")
     print("=" * 55)
 
-    for index, job in enumerate(jobs, start=1):
+    for index, result in enumerate(results, start=1):
+
+        job = result["job"]
 
         print(f"\nJOB {index}")
         print("-" * 45)
 
+        print("Title:", job.get("title", "Not available"))
+        print("Company:", job.get("company", "Not available"))
+
         print(
-            "Title:",
-            job.get("title", "Not available")
+            "Match Percentage:",
+            str(result["match_percentage"]) + "%"
         )
 
         print(
-            "Company:",
-            job.get("company", "Not available")
+            "Matched Skills:",
+            ", ".join(result["matched_skills"]) or "None"
         )
 
         print(
-            "Location:",
-            job.get("city", "Not available")
-        )
-
-        print(
-            "Job Type:",
-            job.get("type", "Not available")
-        )
-
-        print(
-            "Experience:",
-            job.get("experienceYears", "Not specified")
-        )
-
-        print(
-            "Skills:",
-            job.get("skills", "Not specified")
-        )
-
-        print(
-            "Salary:",
-            job.get("salaryLakhsPerYear", "Not disclosed")
-        )
-
-        print(
-            "Posted:",
-            job.get("posted", "Not available")
-        )
-
-        print(
-            "Apply:",
-            job.get("url", "Not available")
+            "Missing Skills:",
+            ", ".join(result["missing_skills"]) or "None"
         )
 
 
 # =====================================
-# MAIN PROGRAM
+# TEST THE JOB MATCHING ENGINE
 # =====================================
 
 if __name__ == "__main__":
 
-    jobs = search_all_jobs()
+    print("AI JOB MATCHING ENGINE")
+    print("=" * 55)
 
-    display_jobs(jobs)
+    # Sample resume skills for testing
+    resume_skills = [
+        "Python",
+        "Java",
+        "SQL",
+        "Machine Learning",
+        "Streamlit"
+    ]
 
-    print("\nAI Job Match Agent finished successfully!")
+    # Sample job listings
+    sample_jobs = [
 
+        {
+            "title": "Software Development Engineer Intern",
+            "company": "Hevo Data",
+            "skills": (
+                "Software Development, Core Java, Algorithms, "
+                "Python, Object Oriented Programming, JSON, REST API"
+            )
+        },
 
-       
+        {
+            "title": "Python Developer Intern",
+            "company": "ABC Technologies",
+            "skills": (
+                "Python, SQL, Machine Learning, "
+                "Streamlit, Data Analysis"
+            )
+        },
+
+        {
+            "title": "Cloud Engineer Trainee",
+            "company": "XYZ Technologies",
+            "skills": (
+                "AWS, Azure, Docker, Kubernetes, "
+                "Google Cloud Platform"
+            )
+        }
+    ]
+
+    print("\nAnalyzing sample job listings...")
+
+    results = rank_jobs(
+        resume_skills,
+        sample_jobs
+    )
+
+    display_match_results(results)
+
+    print("\n" + "=" * 55)
+    print("Job Matching Engine test completed successfully!")
