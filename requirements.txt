@@ -1,0 +1,8 @@
+
+streamlit
+google-genai
+pypdf
+python-dotenv
+pandas
+scikit-learn
+requests
