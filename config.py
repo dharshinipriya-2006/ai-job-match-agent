@@ -3,13 +3,10 @@ import os
 import streamlit as st
 from dotenv import load_dotenv
 
-# Load local .env file in GitHub Codespaces
 load_dotenv()
 
 
 def get_setting(name, default=None):
-    """Read settings from environment variables or Streamlit Secrets."""
-
     value = os.getenv(name)
 
     if value:
@@ -34,17 +31,3 @@ GROQ_MODEL = get_setting(
     "GROQ_MODEL",
     "openai/gpt-oss-20b"
 )
-
-
-# Validate API keys
-if not GEMINI_API_KEY:
-    raise ValueError(
-        "Gemini API key is missing. Check Streamlit Secrets."
-    )
-
-if not GROQ_API_KEY:
-    raise ValueError(
-        "Groq API key is missing. Check Streamlit Secrets."
-    )
-
-

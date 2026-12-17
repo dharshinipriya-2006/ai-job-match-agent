@@ -9,35 +9,50 @@ from config import (
     GROQ_MODEL
 )
 
-gemini_client = genai.Client(
-    api_key=GEMINI_API_KEY
-)
+# Initialize Gemini if API key is available
+gemini_client = None
 
-groq_client = Groq(
-    api_key=GROQ_API_KEY
-)
+if GEMINI_API_KEY:
+    try:
+        gemini_client = genai.Client(
+            api_key=GEMINI_API_KEY
+        )
+    except Exception as error:
+        print("Gemini initialization failed:", error)
+
+
+# Initialize Groq if API key is available
+groq_client = None
+
+if GROQ_API_KEY:
+    try:
+        groq_client = Groq(
+            api_key=GROQ_API_KEY
+        )
+    except Exception as error:
+        print("Groq initialization failed:", error)
 
 
 def ask_gemini(prompt):
 
     # Try Gemini first
-    try:
-        response = gemini_client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=prompt
-        )
+    if gemini_client is not None:
+        try:
+            response = gemini_client.models.generate_content(
+                model=GEMINI_MODEL,
+                contents=prompt
+            )
 
-        if response.text:
-            print("Provider used: Gemini")
-            return response.text
+            if response.text:
+                print("Provider used: Gemini")
+                return response.text
 
-        raise ValueError("Empty Gemini response")
+        except Exception as error:
+            print("Gemini unavailable. Switching to Groq...")
+            print("Gemini error:", error)
 
-    except Exception as gemini_error:
-
-        print("Gemini unavailable. Switching to Groq...")
-
-        # Use Groq as backup
+    # Use Groq as backup
+    if groq_client is not None:
         try:
             response = groq_client.chat.completions.create(
                 model=GROQ_MODEL,
@@ -55,12 +70,13 @@ def ask_gemini(prompt):
                 print("Provider used: Groq")
                 return answer
 
-            raise ValueError("Empty Groq response")
+        except Exception as error:
+            print("Groq error:", error)
 
-        except Exception as groq_error:
-            return (
-                "Both AI providers failed.\n"
-                f"Gemini: {gemini_error}\n"
-                f"Groq: {groq_error}"
-            )
+    return (
+        "AI service is currently unavailable. "
+        "Please check your Gemini and Groq API keys "
+        "in Streamlit Cloud Secrets."
+    )
+
 
